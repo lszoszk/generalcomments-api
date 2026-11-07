@@ -26,7 +26,11 @@ import re
 # Everything else gets wrapped in double quotes so FTS5 treats it as a
 # literal phrase (single-token sequence). This is what we want for
 # user input — they don't think in MATCH grammar.
-_BOOLEAN_TOKENS = {"AND", "OR", "NOT", "NEAR"}
+# AND / OR / NOT work in any case, as in the frontend's parser ("women or
+# girls"). NEAR only in capitals: the frontend has no NEAR, and a lowercase
+# "near" in a sentence ("near the border") is a word.
+_BOOLEAN_TOKENS = {"AND", "OR", "NOT"}
+_BINARY_OPS = {"AND", "OR", "NOT"}  # FTS5 takes each only between two operands
 _TOKEN_RE = re.compile(
     r'"[^"]*"'                               # phrase, including the quotes
     r'|\([^()]*\)'                           # simple paren group
@@ -47,6 +51,8 @@ def _sanitise_token(tok: str) -> str:
     # Booleans pass through (uppercased).
     if tok.upper() in _BOOLEAN_TOKENS:
         return tok.upper()
+    if tok == "NEAR":
+        return tok
     # Parens pass through.
     if tok in ("(", ")"):
         return tok
@@ -93,10 +99,52 @@ def build_fts_query(raw: str | None) -> str | None:
     if not raw:
         return None
     tokens = _TOKEN_RE.findall(raw)
-    parts = [s for s in (_sanitise_token(t) for t in tokens) if s]
+    parts = _well_formed([s for s in (_sanitise_token(t) for t in tokens) if s])
     if not parts:
         return None
     return " ".join(parts)
+
+
+def _well_formed(parts: list[str]) -> list[str]:
+    """Drop the operators FTS5 would reject, so no query ends in a 500.
+
+    FTS5 takes AND / OR / NOT only between two operands: "death penalty and",
+    "not a lawyer", "a and or b" and "a AND NOT b" are syntax errors. An
+    operator at the start or end, after "(" or before ")", or after another
+    operator is dropped; "AND NOT" becomes "NOT", which means the same.
+    Unbalanced loose parentheses are dropped too, and a term next to a
+    parenthesis gets an explicit AND.
+    """
+    loose_open = parts.count("(")
+    if loose_open != parts.count(")"):
+        parts = [p for p in parts if p not in ("(", ")")]
+    out: list[str] = []
+    for p in parts:
+        if p in _BINARY_OPS:
+            if not out or out[-1] == "(":
+                continue
+            if out[-1] in _BINARY_OPS:
+                if p == "NOT" and out[-1] == "AND":
+                    out[-1] = "NOT"
+                continue
+            out.append(p)
+        elif p == ")":
+            while out and out[-1] in _BINARY_OPS:
+                out.pop()
+            if out and out[-1] == "(":
+                out.pop()
+            else:
+                out.append(p)
+        else:
+            # FTS5's implicit AND does not reach across a parenthesis:
+            # "article 14 (3)" -> "14" ( "3" ) is an error, so say AND.
+            if (out and out[-1] not in _BINARY_OPS and out[-1] != "("
+                    and (p.startswith("(") or out[-1].endswith(")"))):
+                out.append("AND")
+            out.append(p)
+    while out and out[-1] in _BINARY_OPS:
+        out.pop()
+    return out
 
 
 # ---------------------------------------------------------------------------
