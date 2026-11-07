@@ -26,9 +26,10 @@ import re
 # Everything else gets wrapped in double quotes so FTS5 treats it as a
 # literal phrase (single-token sequence). This is what we want for
 # user input — they don't think in MATCH grammar.
-# AND / OR / NOT work in any case, as in the frontend's parser ("women or
-# girls"). NEAR only in capitals: the frontend has no NEAR, and a lowercase
-# "near" in a sentence ("near the border") is a word.
+# OR / NOT / NEAR are operators only in capitals: in a sentence ("she was
+# not told", "near the border") they are words, and a lowercase "not" must
+# not silently exclude the next word. "and" in any case stays AND, which is
+# what a space means anyway.
 _BOOLEAN_TOKENS = {"AND", "OR", "NOT"}
 _BINARY_OPS = {"AND", "OR", "NOT"}  # FTS5 takes each only between two operands
 _TOKEN_RE = re.compile(
@@ -49,10 +50,8 @@ def _sanitise_token(tok: str) -> str:
     if not tok:
         return ""
     # Booleans pass through (uppercased).
-    if tok.upper() in _BOOLEAN_TOKENS:
+    if tok in _BOOLEAN_TOKENS or tok.upper() == "AND" or tok == "NEAR":
         return tok.upper()
-    if tok == "NEAR":
-        return tok
     # Parens pass through.
     if tok in ("(", ")"):
         return tok
