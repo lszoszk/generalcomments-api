@@ -167,6 +167,14 @@ CREATE TABLE IF NOT EXISTS document_committee (
     value   TEXT NOT NULL
 );
 
+-- JUR only: every communication decided in the document ("825/1998"), in the
+-- order of communicationNumbers. Not served by the API; read by the shared
+-- search, which otherwise sees only the numbers in the symbol.
+CREATE TABLE IF NOT EXISTS document_communication (
+    doc_id  TEXT NOT NULL REFERENCES documents(doc_id) ON DELETE CASCADE,
+    value   TEXT NOT NULL
+);
+
 -- Jurisprudence paragraph ids are label-based ("<doc_id>:8.2"); every id
 -- published before (positional "<doc_id>-0037", or an earlier label)
 -- resolves here. new_id NULL: the old record was not a paragraph of the
@@ -319,6 +327,10 @@ def insert_document(cur, d: dict):
         for v in (d.get("articlesCited") or []):
             if v:
                 cur.execute("INSERT INTO document_article (doc_id, value) VALUES (?,?)", (d.get("docId"), str(v)))
+        cur.execute("DELETE FROM document_communication WHERE doc_id = ?", (d.get("docId"),))
+        for v in (d.get("communicationNumbers") or []):
+            if v:
+                cur.execute("INSERT INTO document_communication (doc_id, value) VALUES (?,?)", (d.get("docId"), str(v)))
     # Many-to-many committee list (mainly defensive — most docs have a
     # single committee, but SP can have e.g. ["SR Privacy", "SR Religion"]).
     for committee in d.get("committees") or []:
