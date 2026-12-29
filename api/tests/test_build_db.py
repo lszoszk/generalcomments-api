@@ -157,6 +157,18 @@ def test_jurisprudence_taxonomies_become_filter_rows():
     ).fetchall() == [("Art. 12",), ("Art. 13",)]
 
 
+def test_joint_communication_numbers_are_kept_in_order():
+    conn = sqlite3.connect(":memory:")
+    conn.executescript(SCHEMA)
+    doc = {"docId": "ccpr-c-130-d-2572-2015", "type": "jur", "signature": "CCPR/C/130/D/2572/2015",
+           "communicationNumbers": ["2572/2015", "2573/2015"]}
+    insert_document(conn.cursor(), doc)
+    insert_document(conn.cursor(), doc)  # a second insert replaces the list
+    insert_document(conn.cursor(), {"docId": "ccpr-c-gc-36", "type": "gc"})
+    assert conn.execute("SELECT doc_id, value FROM document_communication ORDER BY rowid").fetchall() == [
+        ("ccpr-c-130-d-2572-2015", "2572/2015"), ("ccpr-c-130-d-2572-2015", "2573/2015")]
+
+
 def test_redirect_doc_id():
     assert redirect_doc_id("ccpr-c-50-d-488-1992-0037", "ccpr-c-50-d-488-1992:8.3") == "ccpr-c-50-d-488-1992"
     assert redirect_doc_id("ccpr-c-50-d-488-1992:25", None) == "ccpr-c-50-d-488-1992"
