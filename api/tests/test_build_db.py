@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import sqlite3
 
-from build_db import SCHEMA, build, insert_document, insert_paragraph, redirect_doc_id
+from build_db import SCHEMA, build, document_aliases, insert_document, insert_paragraph, redirect_doc_id
 
 
 def test_footnotes_are_stored_for_display():
@@ -187,3 +187,38 @@ def test_pdf_footnote_marks_are_kept():
     )
     stored = conn.execute("SELECT footnotes_json FROM paragraphs").fetchone()[0]
     assert json.loads(stored) == [{"n": 1, "text": "An opposition movement.", "mark": "a/", "anchored": False}]
+
+
+def test_document_aliases():
+    jur = {"type": "jur", "docId": "ccpr-c-120-d-2326-2014", "signature": "CCPR/C/120/D/2362/2014",
+           "alternativeIds": ["ccpr-c-120-d-2326-2014-old"]}
+    assert document_aliases(jur) == {"ccpr-c-120-d-2362-2014", "ccpr-c-120-d-2326-2014-old"}
+
+    joint = {"type": "jur", "signature": "CAT/C/24/D/130&131/1999", "communicationNumbers": ["130&131/1999"]}
+    assert {"cat-c-24-d-130-1999", "cat-c-24-d-131-1999"} <= document_aliases(joint)
+    joint = {"type": "jur", "signature": "CRC/C/86/D/57/2018-CRC/C/86/D/58/2018",
+             "communicationNumbers": ["57/2018", "CRC/C/86/D/58/2018"]}
+    assert {"crc-c-86-d-57-2018", "crc-c-86-d-58-2018"} <= document_aliases(joint)
+
+    revised = {"type": "gc", "committee": "CRC", "signature": "CRC/C/GC/7/Rev.1", "nameShort": "GC7: Early childhood"}
+    assert {"crc-c-gc-7", "crc-c-gc-7-rev-1", "crc-gc7", "crc-general-comment-no-7"} <= document_aliases(revised)
+    two = {"type": "gc", "committee": "CRC", "signature": "CRC/C/GC/22, CMW/C/GC/3", "nameShort": "GC22: Migration"}
+    assert {"crc-c-gc-22", "cmw-c-gc-3", "crc-gc22", "cmw-gc3"} <= document_aliases(two)
+    assert "crc-gc3" not in document_aliases(two)
+    old = {"type": "gc", "committee": "CCPR", "signature": "HRI/GEN/1/Rev.9 (Vol. I) p. 181", "nameShort": "GC10: article 19"}
+    assert {"ccpr-gc10", "iccpr-gc10"} <= document_aliases(old)
+    addendum = {"type": "gc", "committee": "CEDAW", "signature": "CEDAW/C/GC/30/Add.1", "nameShort": "CEDAW GR30/Add.1: Women"}
+    assert document_aliases(addendum) == {"cedaw-c-gc-30-add-1"}
+
+
+def test_build_skips_an_alias_that_is_another_documents_id(tmp_path):
+    (tmp_path / "jur").mkdir()
+    (tmp_path / "documents.json").write_text("[]")
+    (tmp_path / "corpus.json").write_text("[]")
+    (tmp_path / "jur" / "documents.json").write_text(json.dumps([
+        {"docId": "ccpr-c-91-d-1385-2005", "signature": "CCPR/C/91/D/1385/2005"},
+        {"docId": "ccpr-c-91-d-1385-2005-corr-1", "signature": "CCPR/C/91/D/1385/2005/Corr.1"},
+        {"docId": "ccpr-c-9-d-1-2000-rev-1", "signature": "CCPR/C/9/D/1/2000/Rev.1"}]))
+    build(tmp_path, tmp_path / "x.sqlite3")
+    rows = sqlite3.connect(tmp_path / "x.sqlite3").execute("SELECT alias, doc_id FROM document_alias").fetchall()
+    assert rows == [("ccpr-c-9-d-1-2000", "ccpr-c-9-d-1-2000-rev-1")]

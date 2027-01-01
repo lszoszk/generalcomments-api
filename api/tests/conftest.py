@@ -76,6 +76,10 @@ CREATE TABLE paragraph_redirect (old_id TEXT PRIMARY KEY, new_id TEXT, doc_id TE
 INSERT INTO paragraph_redirect VALUES
     ('crpd-c-34-d-103-2022-0002', 'crpd-c-34-d-103-2022:2', 'crpd-c-34-d-103-2022'),
     ('crpd-c-34-d-103-2022:25', NULL, 'crpd-c-34-d-103-2022');
+CREATE TABLE document_alias (alias TEXT, doc_id TEXT);
+INSERT INTO document_alias VALUES
+    ('crpd-gc6', 'crpd-c-gc-6'),
+    ('a-1-1', 'crpd-c-gc-6'), ('a-1-1', 'crpd-c-34-d-103-2022');
 CREATE TABLE document_committee (doc_id TEXT, value TEXT);
 CREATE TABLE document_issue (doc_id TEXT, kind TEXT, value TEXT);
 CREATE TABLE document_article (doc_id TEXT, value TEXT);
