@@ -283,6 +283,7 @@ def schema_error() -> Optional[str]:
                 "JOIN documents d ON d.doc_id = p.doc_id LIMIT 0"
             )
             cur.execute("SELECT old_id, new_id, doc_id FROM paragraph_redirect LIMIT 0")
+            cur.execute("SELECT alias, doc_id FROM document_alias LIMIT 0")
             cur.execute("SELECT pe.rowid, pe.text, pe.section, pe.footnotes_json, d.name_es, d.name_short_es "
                         "FROM paragraphs_es pe JOIN paragraphs p ON p.rowid = pe.rowid "
                         "JOIN documents d ON d.doc_id = p.doc_id LIMIT 0")
@@ -732,7 +733,17 @@ def get_document(doc_id: str, response: Response, lang: str = LANG_QUERY):
         cur.execute("SELECT * FROM documents WHERE doc_id = ?", (doc_id,))
         d = cur.fetchone()
         if not d:
-            raise HTTPException(status_code=404, detail=f"Unknown doc_id: {doc_id}")
+            # Not an id: another symbol or short name of a document, perhaps of several.
+            cur.execute("SELECT d.* FROM document_alias a JOIN documents d ON d.doc_id = a.doc_id "
+                        "WHERE a.alias = ? ORDER BY d.doc_id", (doc_id,))
+            found = cur.fetchall()
+            if not found:
+                raise HTTPException(status_code=404, detail=f"Unknown doc_id: {doc_id}")
+            if len(found) > 1:
+                raise HTTPException(status_code=404, detail="Several documents carry this symbol: " + "; ".join(
+                    f"{r['doc_id']} ({r['name_short'] or r['name']})" for r in found))
+            d = found[0]
+            doc_id = d["doc_id"]
         doc = row_to_dict(d)
         # Hydrate JSON columns
         for k in ("case_labels", "articles_cited"):

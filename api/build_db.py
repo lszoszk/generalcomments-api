@@ -185,6 +185,15 @@ CREATE TABLE IF NOT EXISTS paragraph_redirect (
     doc_id  TEXT
 );
 
+-- Other ways a document is cited, as slugs like doc_id itself: see
+-- document_aliases(). One alias may belong to several documents (seven General
+-- Recommendations share A/48/18); /api/document then names them all.
+CREATE TABLE IF NOT EXISTS document_alias (
+    alias   TEXT NOT NULL,
+    doc_id  TEXT NOT NULL REFERENCES documents(doc_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_document_alias        ON document_alias(alias);
+
 -- Indexes that match the common WHERE clauses in /api/search.
 CREATE INDEX IF NOT EXISTS idx_paragraphs_doc_id     ON paragraphs(doc_id);
 CREATE INDEX IF NOT EXISTS idx_documents_type        ON documents(type);
@@ -435,6 +444,44 @@ def insert_paragraph(cur, p: dict, doc: dict):
 # ---------------------------------------------------------------------------
 # Build pipeline
 # ---------------------------------------------------------------------------
+def slug(symbol: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", symbol.lower()).strip("-")
+
+
+TREATY_OF = {"CCPR": "ICCPR", "CESCR": "ICESCR", "CERD": "ICERD"}
+
+
+def document_aliases(d: dict) -> set[str]:
+    """Slugs of every other symbol or short name this document is cited by."""
+    signature = d.get("signature") or ""
+    # Joint documents list several symbols: "CRC/C/GC/22, CMW/C/GC/3".
+    symbols = [s for field in (signature, d.get("symbol") or "")
+               for s in re.split(r"(?:,\s*|–)(?=[A-Z]+/)", field)]
+    out = {slug(s) for s in symbols} | set(d.get("alternativeIds") or [])
+    # CRC/C/GC/7/Rev.1 is cited without the revision, too.
+    out |= {re.sub(r"(-(rev|corr)-\d+)+$", "", a) for a in out}
+    if d.get("type") == "jur":
+        # A joint decision answers to each communication it decides:
+        # "323/1988", "130&131/1999" or a full symbol.
+        prefix = re.match(r".+?/D/", signature)
+        for number in d.get("communicationNumbers") or []:
+            if "/D/" in number:
+                out.add(slug(number))
+            elif prefix and (m := re.fullmatch(r"(\d+(?:\s*&\s*\d+)*)/(\d{4})", number)):
+                out |= {slug(f"{prefix[0]}{n}/{m[2]}") for n in m[1].split("&")}
+    if d.get("type") == "gc":
+        # "ICCPR GC34", "CEDAW General Recommendation No. 19"
+        named = (re.findall(r"\b([A-Z]+)/C/GC/(\d+)(?!\d|/Add)", signature)
+                 or re.findall(r"^(?:([A-Z]+) )?G[CR]:?(\d+)\b(?!/Add)", d.get("nameShort") or ""))
+        for body, number in named:
+            body = body or d["committee"]
+            for b in {body, TREATY_OF.get(body, body)}:
+                for form in ("GC", "GC ", "GR", "GR ", "General Comment ", "General Comment No ",
+                             "General Recommendation ", "General Recommendation No "):
+                    out.add(slug(f"{b} {form}{int(number)}"))
+    return out - {""}
+
+
 def build(src: Path, out_db: Path) -> dict:
     """Build the SQLite database. Returns counts dict for the manifest."""
     if out_db.exists():
@@ -465,6 +512,11 @@ def build(src: Path, out_db: Path) -> dict:
             d.setdefault("type", "jur")
             docs_by_id[d["docId"]] = d
             insert_document(cur, d)
+
+    # 2b) Other symbols and short names. A document's own id always wins.
+    for d in docs_by_id.values():
+        cur.executemany("INSERT INTO document_alias (alias, doc_id) VALUES (?, ?)",
+                        [(a, d["docId"]) for a in sorted(document_aliases(d)) if a not in docs_by_id])
 
     # 3) GC + SP paragraphs. corpus.json is GC-only. SP used to live in
     #    sp-corpus.json, but is now split across 46 mandate shards.

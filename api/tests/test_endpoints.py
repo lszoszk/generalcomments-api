@@ -247,6 +247,19 @@ def test_document_404(client):
     assert r.status_code == 404
 
 
+def test_document_by_another_symbol(client):
+    body = client.get("/api/document/crpd-gc6").json()
+    assert body["document"]["doc_id"] == "crpd-c-gc-6"
+    assert len(body["paragraphs"]) == 2
+
+
+def test_symbol_shared_by_several_documents_names_them(client):
+    r = client.get("/api/document/a-1-1")
+    assert r.status_code == 404
+    assert r.json()["detail"].startswith("Several documents carry this symbol: crpd-c-34-d-103-2022 (")
+    assert "; crpd-c-gc-6 (" in r.json()["detail"]
+
+
 def test_paragraph_lookup(client):
     r = client.get("/api/paragraph/crpd-c-gc-6-0002")
     assert r.status_code == 200
